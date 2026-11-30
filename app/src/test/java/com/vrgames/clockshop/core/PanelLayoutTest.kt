@@ -27,13 +27,55 @@ class PanelLayoutTest {
     }
 
     @Test
-    fun theFramesMatchTheText() {
-        // The rebuilt panel_note.glb: 0.44 x 0.13 inside a 4 cm rim.
-        assertEquals(0.52, PanelLayout.NOTE.frameW, 1e-9)
-        assertEquals(0.21, PanelLayout.NOTE.frameH, 1e-9)
+    fun theNoteIsAStripWithoutAFrame() {
+        // v0.7.0: 0.44 x 0.10, no rim (it was 0.52 x 0.21 with its frame).
+        assertEquals(0.44, PanelLayout.NOTE.frameW, 1e-9)
+        assertEquals(0.10, PanelLayout.NOTE.frameH, 1e-9)
         // A pitched panel's centre stays where it was put; its top leans back (away from the seat).
         val top = PanelLayout.NOTE.point(0.0, 0.5)
         assertTrue(top.z < PanelLayout.NOTE.at.z)
         assertTrue(PanelLayout.covers(PanelLayout.NOTE, PanelLayout.NOTE.point(0.1, 0.1)))
+    }
+
+    /**
+     * v0.7.0 (PICO 1130: 「游戏内 UI 会遮挡游玩画面，齿轮也会挡住面前的 UI 面板」): as seen from the seat, the things on the
+     * tray (up to five, lying flat; seen 0.265 m nearer than their numbers) and the note never share a line of sight: the
+     * note stands just beyond the tray, at least 2 degrees clear of every corner; and the note is low, wholly more than
+     * 27 degrees under the eyes.
+     */
+    @Test
+    fun theTrayAndTheNoteNeverCoverEachOther() {
+        for (r in Shop.Room.entries) {
+            val note = PanelLayout.noteFor(r)
+            val noteTop = note.outline().maxOf { PanelLayout.elevation(it) }
+            assertTrue("$r note top $noteTop", noteTop < -27.0)
+            for (n in 1..5) {
+                val dirs = note.outline().map { (it - PanelLayout.EYE).normalized() }
+                for (p in PanelLayout.trayPoints(n)) {
+                    assertFalse("$r tray corner $p over the note", PanelLayout.covers(note, p))
+                    val d = (p - PanelLayout.EYE).normalized()
+                    val gap = Math.toDegrees(kotlin.math.acos(dirs.maxOf { it.dot(d) }.coerceIn(-1.0, 1.0)))
+                    assertTrue("$r, $n on the tray: corner $p is $gap degrees from the note", gap >= 2.0)
+                }
+            }
+        }
+    }
+
+    /** v0.7.0: the tray is seen 60 degrees down (its numbers say 36): everything near comes 0.265 m nearer. */
+    @Test
+    fun theTrayIsSeenNearerThanItsNumbers() {
+        val centre = PanelLayout.seen(Vec3(0.0, PanelLayout.TRAY_Y, PanelLayout.TRAY_Z))
+        assertEquals(-60.2, PanelLayout.elevation(centre), 0.3)
+        assertEquals(-36.5, PanelLayout.elevation(Vec3(0.0, PanelLayout.TRAY_Y, PanelLayout.TRAY_Z)), 0.3)
+    }
+
+    @Test
+    fun theOldNoteStoodBehindTheTray() {
+        // 0.6.3: written 35 degrees down, 21 cm high with its frame, and like the tray seen 0.265 m nearer; the gears
+        // stood 60 degrees up, 7.5 cm above their place.
+        val o = PanelLayout.facing(0.0, -35.0, 0.44, 0.13)
+        val old = o.copy(at = PanelLayout.seen(o.at))
+        val oldGearTop = PanelLayout.seen(Vec3(0.0, PanelLayout.TRAY_Y + 0.075, PanelLayout.TRAY_Z))
+        assertTrue(PanelLayout.covers(old, oldGearTop))
     }
 }

@@ -7,6 +7,9 @@ import org.junit.Test
  * v0.6.0 (PICO 1125: the UI hid what was to be played): with every room's pinch boxes as measured on the emulator
  * (docs/targets_20261125.txt, logged by RoomView.logTargets), the note and the room panel of each room, and the
  * clock/dial panel of each tool, hide none of them, nor the tray in front.
+ *
+ * v0.7.0: as they are SEEN — the room's things and the tray 0.265 m nearer than their numbers (PanelLayout.seen), the
+ * panels at theirs (they hang on a holder pushed that far back).
  */
 class PanelPlacesTest {
     private class Box(val room: String, val id: String, val c: Vec3, val w: Double, val h: Double, val d: Double) {
@@ -15,9 +18,9 @@ class PanelPlacesTest {
         }
     }
 
-    private val boxes = requireNotNull(javaClass.getResourceAsStream("/targets_20261125.txt")) { "Missing panel-layout test fixture" }.bufferedReader().use { it.readLines() }.filter { it.isNotBlank() }.map { l ->
+    private val boxes = checkNotNull(javaClass.getResourceAsStream("/targets_20261125.txt")) { "Missing measured room target fixture" }.bufferedReader().use { it.readLines() }.filter { it.isNotBlank() }.map { l ->
         val p = l.trim().split(Regex("\\s+"))
-        Box(p[0], p[1], Vec3(p[2].toDouble(), p[3].toDouble(), p[4].toDouble()), p[5].toDouble(), p[6].toDouble(), p[7].toDouble())
+        Box(p[0], p[1], PanelLayout.seen(Vec3(p[2].toDouble(), p[3].toDouble(), p[4].toDouble())), p[5].toDouble(), p[6].toDouble(), p[7].toDouble())
     }
 
     /** Whether [panel] stands between the eyes and [p] (with a 3% margin round the frame). */
@@ -73,7 +76,9 @@ class PanelPlacesTest {
     /** v0.6.2: the music box's numbers hide nothing in the workshop (the gears, the wall clock, the bench). */
     @Test
     fun theTunePlaqueHidesNothing() {
-        assertTrue("tune hides ${hidden(PanelLayout.TUNE, "WORKSHOP")}", hidden(PanelLayout.TUNE, "WORKSHOP").isEmpty())
+        // The plaque stands in the room (beside the spindle): seen nearer like the room.
+        val tune = PanelLayout.TUNE.copy(at = PanelLayout.seen(PanelLayout.TUNE.at))
+        assertTrue("tune hides ${hidden(tune, "WORKSHOP")}", hidden(tune, "WORKSHOP").isEmpty())
     }
 
     /** v0.6.1 (device 2026-11-25): the dock is low at the left in every room, never to the right or up. */
@@ -82,14 +87,15 @@ class PanelPlacesTest {
         for (r in Shop.Room.entries) {
             val d = PanelLayout.hudFor(r)
             assertTrue("$r dock x ${d.at.x}", d.at.x < -0.2)
-            assertTrue("$r dock y ${d.at.y}", d.at.y < PanelLayout.EYE.y - 0.3)
+            // v0.7.0: as seen, 28 degrees down (the attic's 12: its chest and key lie lower at the left).
+            assertTrue("$r dock y ${d.at.y}", d.at.y < PanelLayout.EYE.y - (if (r == Shop.Room.ATTIC) 0.12 else 0.3))
         }
     }
 
     @Test
     fun nothingCoversTheTray() {
         for (r in Shop.Room.entries) for (p in listOf(PanelLayout.noteFor(r), PanelLayout.hudFor(r))) for (x in listOf(-0.26, -0.13, 0.0, 0.13, 0.26)) {
-            assertTrue("$r ${p.at} over the tray at $x", !hides(p, Vec3(x, 0.86, -0.46)))
+            assertTrue("$r ${p.at} over the tray at $x", !hides(p, PanelLayout.seen(Vec3(x, 0.86, -0.46))))
         }
     }
 }

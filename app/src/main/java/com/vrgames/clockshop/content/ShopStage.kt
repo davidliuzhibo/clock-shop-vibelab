@@ -364,7 +364,9 @@ fun ShopStage() {
             }
             val v = RoomView(models, tex, lighting)
             place.root = v.root
+            place.panels = v.panelRoot
             content.addEntity(v.root)
+            content.addEntity(v.panelRoot)
             attach(v, attachments, panels)
             Game.sound = Sound(v.root).also { it.load() }
             synchronized(Game.lock) { v.sync(Game.shop, Game.selected) }
@@ -553,8 +555,16 @@ private val TEXTURES = listOf("photo1", "photo2", "photo3", "photo4", "photo5", 
 /** Props loaded if present (Seed3D + prep_ai), else simple stand-ins. */
 private val MODELS = listOf("grandfather", "wallclock", "mantel", "musicbox", "gramophone", "pocketwatch", "astro", "desklamp", "safe",
     "shell_front", "shell_workshop", "shell_attic", "shell_cellar", "shell_tower", "shell_study",
-    "tower_movement", "calendar_clock", "counter", "drawer", "trunk", "chest_body", "chest_lid", "trapdoor", "door", "bench", "frame", "writing_desk", "cabinet", "wheel_big", "wheel_small", "plate_disc", "panel_card", "panel_tool", "panel_result", "panel_note", "panel_hud")
-private val PANEL_FRAMES = mapOf(PANEL_CARD to "panel_card", PANEL_TOOL to "panel_tool", PANEL_RESULT to "panel_result", PANEL_NOTE to "panel_note")
+    "tower_movement", "calendar_clock", "counter", "drawer", "trunk", "chest_body", "chest_lid", "trapdoor", "door", "bench", "frame", "writing_desk", "cabinet", "gear_l", "gear_m", "gear_s", "pinion", "wheel_big", "wheel_small", "plate_disc", "panel_card", "panel_tool", "panel_result", "panel_note", "panel_hud")
+// v0.7.0: the note has no wooden frame any more (a slim strip under the tray: core.PanelLayout.NOTE_EL).
+private val PANEL_FRAMES = mapOf(PANEL_CARD to "panel_card", PANEL_TOOL to "panel_tool", PANEL_RESULT to "panel_result")
+
+/**
+ * v0.7.0: the panels placed by angle from the eyes hang on render.RoomView.panelRoot (0.265 m further than the room, see
+ * core.PanelLayout.RENDER_NEAR). The opening card, the result and the music box's numbers stay in the room, where the
+ * device tests left them.
+ */
+private val SEEN_PANELS = setOf(PANEL_NOTE, PANEL_HUD, PANEL_TOOL, PANEL_MENU)
 
 /** v0.6.1: the unfolded menu, over the dock at the left (core.PanelLayout.MENU). */
 private val MENU_OPEN = com.vrgames.clockshop.core.PanelLayout.MENU
@@ -566,7 +576,7 @@ private fun attach(v: RoomView, a: SpatialViewAttachments, panels: HashMap<Strin
         panels[id] = e
         // In the room, not on the tray: the tray swings round after the head, and panels on it followed the head and
         // could not be read (device test 2026-11-12). Placed once with the room, they stay put.
-        v.root.addChild(e)
+        (if (id in SEEN_PANELS) v.panelRoot else v.root).addChild(e)
         e.setPos(pos)
         PANEL_FRAMES[id]?.let { name -> v.frame(name)?.let { f ->
             f.setPos(Vector3(0f, 0f, -0.006f))
@@ -604,6 +614,8 @@ private fun attach(v: RoomView, a: SpatialViewAttachments, panels: HashMap<Strin
  */
 private class Seat {
     var root: Entity? = null
+    /** v0.7.0: the holder of the panels placed by angle (render.RoomView.panelRoot). */
+    var panels: Entity? = null
     var facing = 0f; private set
     var trayYaw = 0f; private set
     private var placed = false
@@ -623,6 +635,22 @@ private class Seat {
         since = 0.0
     }
 
+    /**
+     * The room at the seat, turned to where the player faced; the panels' holder with it, core.PanelLayout.RENDER_NEAR
+     * further along the scene's -z: what is drawn is seen that much nearer along +z (measured), whichever way the
+     * player sits. [lift] and [turn] are the debug view's.
+     */
+    private fun put(lift: Float = 0f, turn: Float = 0f) {
+        root?.let {
+            it.setPos(Vector3(seatAt.x, floorY + lift, seatAt.z))
+            it.transform().eulerAngles = EulerAngles(0f, facing + turn, 0f)
+        }
+        panels?.let {
+            it.setPos(Vector3(seatAt.x, floorY + lift, seatAt.z - com.vrgames.clockshop.core.PanelLayout.RENDER_NEAR.toFloat()))
+            it.transform().eulerAngles = EulerAngles(0f, facing + turn, 0f)
+        }
+    }
+
     fun frame(eye: Vector3?, rot: Quat?, dt: Double) {
         clock += dt
         val look = Game.debugLook
@@ -639,7 +667,7 @@ private class Seat {
         if (eyes.feed(eye?.x, eye?.y, eye?.z, dt)) {
             floorY = eyes.value!! - SEATED_EYE
             Log.i(TAG, "eyes at ${eyes.value} (${if (eyes.guessed) "fallback" else "measured"}): floor at $floorY")
-            if (placed) root?.let { it.setPos(Vector3(seatAt.x, floorY, seatAt.z)) }
+            if (placed) put()
         }
         if (!placed && rot != null && eye != null && com.vrgames.clockshop.core.EyeHeight.valid(eye.x, eye.y, eye.z)) {
             val f = rot.rotateVector(Vector3(0f, 0f, -1f))
@@ -654,10 +682,7 @@ private class Seat {
                     trayYaw = 0f
                     trayTarget = 0f
                     seatAt = Vector3(eye.x, 0f, eye.z)
-                    root?.let {
-                        it.setPos(Vector3(seatAt.x, floorY, seatAt.z))
-                        it.transform().eulerAngles = EulerAngles(0f, facing, 0f)
-                    }
+                    put()
                     Log.i(TAG, "facing: ${headings.size} samples, mean $facing, eye $eye")
                 }
             }
@@ -667,10 +692,7 @@ private class Seat {
         if (placed && (view != null || viewed)) {
             val turn = view?.getOrNull(0) ?: 0f
             val lift = view?.getOrNull(1) ?: 0f
-            root?.let {
-                it.setPos(Vector3(seatAt.x, floorY + lift, seatAt.z))
-                it.transform().eulerAngles = EulerAngles(0f, facing + turn, 0f)
-            }
+            put(lift, turn)
             viewed = view != null
         }
         if (yaw != null) {

@@ -22,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -218,13 +220,7 @@ fun ToolPanel(c: PhysicalLengthConverter) {
         when {
             t.startsWith("clock:") -> {
                 val id = t.removePrefix("clock:")
-                Header(CLOCK_NAMES[id] ?: "钟", 0.016f, Dim)
-                // While the hands are being turned the time follows them, not the last time set.
-                val sliding = Game.sliderTime?.takeIf { it.first == id }?.second
-                Text(Game.turningText ?: sliding?.let { Game.timeText(it / 60, it % 60) } ?: Game.clockText(id), fontSize = c.sz(0.03f), color = Brass)
-                Text("捏住钟面（分针头上的铜钮）绕圈拨，或像拧旋钮一样转手腕。", fontSize = c.sz(0.014f), color = LabelInk)
-                if (Game.fineButtons) ClockSlider(c, id)
-                else Pill(c, "用按钮拨", Dim) { Game.fineButtons = true }
+                ClockDials(c, id)
             }
             t == "safe" -> {
                 Header("保险柜的密码转盘")
@@ -251,6 +247,77 @@ fun ToolPanel(c: PhysicalLengthConverter) {
         }
     }
 }
+
+/**
+ * v0.7.0 (PICO 1130: 「手势调整时针的手感不太好，操作起来不太容易」): the clock's twin on the panel — two dials, the hours
+ * and the minutes, each with its hand. Look at a number and pinch: the hand goes there, and the clock in the room with
+ * it. Any time is two pinches; nothing has to be turned or dragged (a drag on a panel ran far too fast on the device,
+ * 0.6.2b, and turning the clock's own face with the wrist is what the review found hard — that still works as before).
+ * In the middle: the time in words, the half of the day, and 好了.
+ */
+@Composable
+private fun ClockDials(c: PhysicalLengthConverter, id: String) {
+    @Suppress("UNUSED_VARIABLE") val ver = Game.version
+    val (h, m) = Game.shop.clocks[id] ?: return
+    fun set(total: Int) {
+        android.util.Log.i("ClockUi", "dial pressed: $id to ${total / 60}:${total % 60}")
+        android.os.Handler(android.os.Looper.getMainLooper()).post { Game.setClock(id, total) }
+    }
+    val pm = h >= 12
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        DialRing(c, "时", (1..12).map { "$it" }, selected = (h % 12 + 11) % 12, turn = (h % 12) / 12f + m / 720f) { k -> set(((k + 1) % 12 + if (pm) 12 else 0) * 60 + m) }
+        Column(Modifier.width(c.m(0.105f)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(c.m(0.006f))) {
+            Text(CLOCK_NAMES[id] ?: "钟", fontSize = c.sz(0.0125f), color = Dim, maxLines = 1, softWrap = false)
+            val sliding = Game.sliderTime?.takeIf { it.first == id }?.second
+            Text(Game.turningText ?: sliding?.let { Game.timeText(it / 60, it % 60) } ?: Game.clockText(id), fontSize = c.sz(0.0185f), color = Brass, maxLines = 1, softWrap = false)
+            Pill(c, if (pm) "换上午" else "换下午") { set(((h + 12) % 24) * 60 + m) }
+            Pill(c, "好了", Brass) { Game.tool = null; Game.fineButtons = false }
+        }
+        DialRing(c, "分", (0..11).map { "%02d".format(it * 5) }, selected = if (m % 5 == 0) m / 5 else -1, turn = m / 60f) { k -> set(h * 60 + k * 5) }
+    }
+}
+
+/** One dial of [ClockDials]: twelve numbers in a ring to pinch, a hand turned [turn] of the way round, [name] at the hub. */
+@Composable
+private fun DialRing(c: PhysicalLengthConverter, name: String, labels: List<String>, selected: Int, turn: Float, pick: (Int) -> Unit) {
+    val size = DIAL_SIZE
+    val key = 0.034f
+    val ring = (size - key) / 2 - 0.002f
+    val hand = Color(0xFF7A2E12)
+    androidx.compose.foundation.layout.Box(
+        Modifier.width(c.m(size)).height(c.m(size)).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFFFBF3DF)).border(c.m(0.002f), Color(0xFF8A6A32), androidx.compose.foundation.shape.CircleShape)
+            .drawBehind {
+                val mid = androidx.compose.ui.geometry.Offset(this.size.width / 2, this.size.height / 2)
+                val a = Math.toRadians(turn * 360.0)
+                val len = this.size.width * 0.27f
+                drawLine(hand, mid, androidx.compose.ui.geometry.Offset(mid.x + (kotlin.math.sin(a) * len).toFloat(), mid.y - (kotlin.math.cos(a) * len).toFloat()), strokeWidth = this.size.width * 0.022f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(hand, this.size.width * 0.03f, mid)
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(name, Modifier.padding(top = c.m(0.03f)), fontSize = c.sz(0.012f), color = Dim)
+        for ((k, label) in labels.withIndex()) {
+            // Twelve at the top for the hours (label 12 is last), nought at the top for the minutes.
+            val pos = if (labels[0] == "1") k + 1 else k
+            val a = Math.toRadians(pos * 30.0)
+            val on = k == selected
+            Text(
+                label,
+                Modifier.offset(c.m((kotlin.math.sin(a) * ring).toFloat()), c.m((-kotlin.math.cos(a) * ring).toFloat()))
+                    .width(c.m(key)).height(c.m(key)).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) CtaBg else PillBg)
+                    .border(c.m(0.0012f), Gold, androidx.compose.foundation.shape.CircleShape).clickable { pick(k) }.padding(top = c.m(0.0075f)),
+                fontSize = c.sz(0.0135f),
+                color = if (on) CtaText else PillText,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** The two dials' size on the clock panel (m): twelve 3.4 cm keys round each. */
+const val DIAL_SIZE = 0.176f
 
 /** The clock/dial panel's width (m; core.PanelLayout.TOOL, its frame stretched to it in ShopStage). */
 const val TOOL_W = 0.50f
@@ -373,11 +440,21 @@ fun ResultPanel(c: PhysicalLengthConverter) {
     }
 }
 
+/**
+ * v0.7.0 (PICO 1130: 「游戏内 UI 会遮挡游玩画面，齿轮也会挡住面前的 UI 面板」): the note is a slim strip of the same
+ * cream paper with a brass line, under the hand tray (core.PanelLayout.NOTE_EL) — no frame, four lines at most.
+ */
 @Composable
 fun NotePanel(c: PhysicalLengthConverter) {
     val n = Game.note ?: return
-    // v0.5.2: 0.44 m (was 0.50), so it stays clear of the clock/dial panel at the right (core.PanelLayout).
-    Text(n, Modifier.width(c.m(com.vrgames.clockshop.core.PanelLayout.NOTE_W.toFloat())).height(c.m(com.vrgames.clockshop.core.PanelLayout.NOTE_H.toFloat())).padding(horizontal = c.m(0.014f), vertical = c.m(0.006f)), fontSize = c.sz(0.0165f), color = Brass)
+    val shape = RoundedCornerShape(c.m(0.008f))
+    androidx.compose.foundation.layout.Box(
+        Modifier.width(c.m(com.vrgames.clockshop.core.PanelLayout.NOTE_W.toFloat())).height(c.m(com.vrgames.clockshop.core.PanelLayout.NOTE_H.toFloat()))
+            .clip(shape).background(PanelBg).border(c.m(0.0016f), Color(0xFFB08A45), shape).padding(horizontal = c.m(0.014f), vertical = c.m(0.005f)),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(n, fontSize = c.sz(if (n.length > 78) 0.0145f else 0.0155f), color = Brass, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

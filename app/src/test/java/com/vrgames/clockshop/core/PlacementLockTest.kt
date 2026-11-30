@@ -51,10 +51,13 @@ class PlacementLockTest {
         )
         /** The panels: x, y, z (room frame), pitch, yaw. */
         val CARD = doubleArrayOf(0.0, 1.2, -0.85, 0.0, 0.0)
-        val NOTE = doubleArrayOf(-0.05, 1.0, -0.66, -12.0, 0.0)
-        // v0.6.1 (device 2026-11-25, asked by the user): the dock moved low to the left; the tool panel 4 cm right, 6 cm wider.
-        val HUD = doubleArrayOf(-0.38, 0.74, -0.27, -45.0, 55.0)
-        val TOOL = doubleArrayOf(0.55, 0.93, -0.5, -22.0, -32.0)
+        // v0.7.0 (PICO 1130: the UI hid the play, the tray's gears hid the note). These three hang on the panels' holder,
+        // 0.265 m further than the room (core.PanelLayout.RENDER_NEAR), so the numbers are where they are SEEN from the
+        // eyes: the note a strip 42° down, just beyond the tray; the dock 52° left and 28° down (v0.6.1, device
+        // 2026-11-25: low at the left); the clock/dial panel 35° left of the shop's big clock.
+        val NOTE = doubleArrayOf(0.0337, 0.7651, -0.4819, -42.0, -4.0)
+        val HUD = doubleArrayOf(-0.4523, 0.8948, -0.3533, -28.0, 52.0)
+        val TOOL = doubleArrayOf(-0.3672, 1.3129, -0.5243, 10.0, 35.0)
         const val BODY_CLEAR = 0.30
     }
 
@@ -64,8 +67,12 @@ class PlacementLockTest {
     fun roomSitsUnderTheEyesAs052() {
         assertEquals(SEATED_EYE, const(stage, "SEATED_EYE"), 1e-3)
         assertTrue("floor = measured eyes − SEATED_EYE", stage.contains("floorY = eyes.value!! - SEATED_EYE"))
-        assertTrue("room at the eyes' x/z", stage.contains("seatAt = Vector3(eye.x, 0f, eye.z)") && stage.contains("it.setPos(Vector3(seatAt.x, floorY, seatAt.z))"))
-        assertTrue("turned once, yaw only", stage.contains("it.transform().eulerAngles = EulerAngles(0f, facing, 0f)"))
+        assertTrue("room at the eyes' x/z", stage.contains("seatAt = Vector3(eye.x, 0f, eye.z)") && stage.contains("it.setPos(Vector3(seatAt.x, floorY + lift, seatAt.z))") && stage.contains("private fun put(lift: Float = 0f, turn: Float = 0f)"))
+        assertTrue("turned once, yaw only", stage.contains("it.transform().eulerAngles = EulerAngles(0f, facing + turn, 0f)"))
+        // v0.7.0: the panels placed by angle hang 0.265 m further along the scene's -z (what is drawn is seen that much nearer).
+        assertTrue(stage.contains("it.setPos(Vector3(seatAt.x, floorY + lift, seatAt.z - com.vrgames.clockshop.core.PanelLayout.RENDER_NEAR.toFloat()))"))
+        assertEquals(0.265, PanelLayout.RENDER_NEAR, 1e-9)
+        assertTrue(stage.contains("private val SEEN_PANELS = setOf(PANEL_NOTE, PANEL_HUD, PANEL_TOOL, PANEL_MENU)"))
         assertEquals(SEATED_EYE, PanelLayout.EYE.y, 1e-3)
         for (eye in listOf(1.65f, 1.25f)) {
             val e = EyeHeight()

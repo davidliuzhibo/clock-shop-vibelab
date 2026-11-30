@@ -33,6 +33,12 @@ import kotlin.math.sin
 class RoomView(private val models: Map<String, Entity>, private val tex: Map<String, TextureResource>, private val lighting: Lighting) {
     init { current = this }
     val root = Entity()
+    /**
+     * v0.7.0: the holder of the panels placed by angle (note, dock, clock/dial panel, menu). Beside [root], not under
+     * it: the stage keeps it turned like the room and core.PanelLayout.RENDER_NEAR further from the player, so those
+     * panels are seen where core.PanelLayout says.
+     */
+    val panelRoot = Entity()
     private var roomRoot = Entity().also { root.addChild(it) }
     private var built: Room? = null
     private var builtMood: Mood? = null
@@ -101,6 +107,9 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
     }
 
     // ---- Building blocks ----
+
+    /** A thin square-edged brass bar (the music box's cocks and bridges, v0.7.0). */
+    private fun bar(size: Vector3, at: Vector3) = model(MeshResource.createBox(size, 0f), brass).also { it.setPos(at); roomRoot.addChild(it) }
 
     private fun box(size: Vector3, at: Vector3, m: Material, parent: Entity = roomRoot) =
         model(MeshResource.createBox(size, 0.005f), m).also { it.setPos(at); parent.addChild(it) }
@@ -220,7 +229,17 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
         hands[id] = hour to minute
     }
 
-    private fun gearMesh(r: Float, m: Material) = Entity().apply {
+    /**
+     * v0.7.0 (PICO 1130: 「部分场景的视觉表现还可以更真实，比如选齿轮的场景」): the music box's three gears are real
+     * wheels now (models gear_l / gear_m / gear_s, tools/build_gears.py: cut teeth of one 5 mm module, a rim, spokes, a
+     * hub with its square, lathe-turned brass) at their true size; the stand-in below is only for a missing model.
+     */
+    private fun gearMesh(r: Float, m: Material): Entity {
+        val name = when (r) { GEAR_R[Item.GEAR_L] -> "gear_l"; GEAR_R[Item.GEAR_M] -> "gear_m"; GEAR_R[Item.GEAR_S] -> "gear_s"; else -> null }
+        return name?.let { models[it]?.clone(Entity.CloneOptions(true, true)) }?.let { g -> Entity().apply { addChild(g) } } ?: gearStandIn(r, m)
+    }
+
+    private fun gearStandIn(r: Float, m: Material) = Entity().apply {
         addChild(model(MeshResource.createCylinder(0.012f, r), m))
         addChild(model(MeshResource.createCylinder(0.016f, r * 0.25f), m))
         for (k in 0 until 10) {
@@ -442,8 +461,33 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
             val r = GEAR_R[Shop.GEAR_FOR[k]!!]!!
             seat.addChild(model(MeshResource.createTorus(r + 0.012f, r + 0.002f), slotMat).apply { setName("ring") })
             seat.addChild(model(MeshResource.createCylinder(GEAR_DY, 0.006f), brass).apply { setPos(Vector3(0f, -GEAR_DY / 2, 0f)) })
+            // v0.7.0: each seat is a real fitting — a brass flange with a square boss on the spindle (bigger for the
+            // bigger wheel) — and beside it stands the pinion its wheel drives, held by a cock from one of two pillars.
+            seat.addChild(model(MeshResource.createCylinder(0.006f, 0.010f + r * 0.16f), brass).apply { setPos(Vector3(0f, -0.009f, 0f)) })
+            seat.addChild(model(MeshResource.createBox(Vector3(0.0085f, 0.012f, 0.0085f), 0f), brass).apply { setPos(Vector3(0f, 0f, 0f)) })
             roomRoot.addChild(seat)
             hit(seat, "gear$k", Vector3(0.34f, GEAR_DY, 0.34f), exact = true)
+            val side = if (k == 2) 1f else -1f
+            val px = side * (GEAR_PITCH[k]!! + PINION_PITCH)
+            val py = GEAR_Y0 + (k - 1) * GEAR_DY
+            models["pinion"]?.clone(Entity.CloneOptions(true, true))?.let { p ->
+                val holder = Entity().apply { setPos(Vector3(px, py, -1.25f)); addChild(p) }
+                roomRoot.addChild(holder)
+                parts["pinion$k"] = holder
+                // The cock: a brass arm from the pillar to the top of the pinion's arbor.
+                val pillar = side * PILLAR_X
+                bar(Vector3(kotlin.math.abs(pillar - px) + 0.012f, 0.006f, 0.016f), Vector3((pillar + px) / 2, py + 0.038f, -1.25f))
+                bar(Vector3(kotlin.math.abs(pillar - px) + 0.012f, 0.006f, 0.016f), Vector3((pillar + px) / 2, py - 0.053f, -1.25f))
+            }
+        }
+        // The two pillars and the bridge that holds the spindle's top.
+        if (models["pinion"] != null) {
+            val foot = GEAR_Y0 - 0.085f
+            val top = GEAR_Y0 + 2 * GEAR_DY + 0.07f
+            for (sx in listOf(-1f, 1f)) roomRoot.addChild(model(MeshResource.createCylinder(top - foot, 0.0055f), brass).apply { setPos(Vector3(sx * PILLAR_X, (top + foot) / 2, -1.25f)) })
+            bar(Vector3(PILLAR_X * 2 + 0.03f, 0.008f, 0.026f), Vector3(0f, top, -1.25f))
+            bar(Vector3(PILLAR_X * 2 + 0.03f, 0.008f, 0.026f), Vector3(0f, foot, -1.25f))
+            roomRoot.addChild(model(MeshResource.createCylinder(top - GEAR_Y0 - 2 * GEAR_DY, 0.006f), brass).apply { setPos(Vector3(0f, (top + GEAR_Y0 + 2 * GEAR_DY) / 2, -1.25f)) })
         }
         item(Item.GEAR_L, Vector3(-0.5f, 0.95f, -1.4f))
         item(Item.GEAR_M, Vector3(0.45f, 0.95f, -1.0f))
@@ -726,13 +770,19 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
         carried.forEachIndexed { k, i ->
             val e = trayTokens.getOrPut(i) {
                 Entity().also { holder ->
+                    // v0.7.0 (PICO 1130: 「齿轮也会挡住面前的 UI 面板」): everything on the tray lies flat and a size
+                    // smaller (core.PanelLayout.TRAY_UP): the gears stood tilted up 60°, 15 cm high, in front of the note.
                     holder.addChild(itemLook(i, trayBrass).apply {
-                        if (i in Shop.PHOTO_ORDER) { setScale(0.7f); transform().eulerAngles = EulerAngles(-35f, 0f, 0f) }
-                        if (i in Shop.GEARS) transform().eulerAngles = EulerAngles(60f, 0f, 0f)
+                        when {
+                            i in Shop.PHOTO_ORDER -> { setScale(0.5f); transform().eulerAngles = EulerAngles(-72f, 0f, 0f) }
+                            i in Shop.GEARS -> { setScale(0.72f); transform().eulerAngles = EulerAngles(14f, 0f, 0f) }
+                            i in Shop.RATIO.keys -> { setScale(0.62f); transform().eulerAngles = EulerAngles(-68f, 0f, 0f) }
+                            else -> { setScale(0.9f); transform().eulerAngles = EulerAngles(-70f, 0f, 0f) }
+                        }
                     })
                     trayRoot.addChild(holder)
                     hits[holder] = "tray:${i.name}"
-                    holder.components.set(CollisionComponent(listOf(ShapeResource.createBox(Vector3(0.12f, 0.15f, 0.1f))), PhysicsMaterialResource()))
+                    holder.components.set(CollisionComponent(listOf(ShapeResource.createBox(Vector3(0.12f, 0.08f, 0.1f))), PhysicsMaterialResource()))
                     holder.components.set(InteractableComponent())
                     holder.components.set(HoverEffectComponent())
                     lighting.receive(holder)
@@ -742,7 +792,7 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
             e.setPos(Vector3((-0.065 * (n - 1) + k * 0.13).toFloat(), TRAY_Y, TRAY_Z))
         }
         for ((i, e) in trayTokens) {
-            val ring = ringOf.getOrPut(i) { model(MeshResource.createTorus(0.065f, 0.058f), selectedMat).also { e.addChild(it); it.setPos(Vector3(0f, -0.06f, 0f)) } }
+            val ring = ringOf.getOrPut(i) { model(MeshResource.createTorus(0.062f, 0.055f), selectedMat).also { e.addChild(it); it.setPos(Vector3(0f, -0.012f, 0f)) } }
             ring.enabled = i == selected
             if (i != selected) e.transform().setScaleVector(Vector3(1f))
         }
@@ -894,6 +944,7 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
 
     private var mantelTarget = 0f
     private var mantelYaw = MANTEL_ASKEW
+    private var trainTurn = 0.0
 
     fun frame(s: Shop, dt: Double) {
         clock += dt
@@ -910,6 +961,19 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
             if (s.towerRuns) {
                 parts["towerWheelA"]?.transform()?.eulerAngles = EulerAngles(0f, 0f, (clock * 14).toFloat())
                 parts["towerWheelB"]?.transform()?.eulerAngles = EulerAngles(0f, 0f, (-clock * 34).toFloat())
+            }
+        }
+        // v0.7.0: with all three wheels on, the train stands meshed; at night, when the music box sings, it runs — each
+        // wheel on the spindle turning its pinion the other way, tooth in gap (the same 5 mm module).
+        if (s.room == Room.WORKSHOP) {
+            if (s.musicPlays) trainTurn += dt * TRAIN_DEG_S
+            for (k in 1..3) {
+                val wheel = parts["gear$k"]?.getChildren()?.firstOrNull { it.getName() == "seated" }
+                wheel?.transform()?.eulerAngles = EulerAngles(0f, trainTurn.toFloat(), 0f)
+                val teeth = GEAR_TEETH[k]!!
+                val phi = if (k == 2) 0.0 else 180.0
+                val on = wheel != null
+                parts["pinion$k"]?.transform()?.eulerAngles = EulerAngles(0f, (phi + 180.0 - 180.0 / PINION_TEETH - (if (on) teeth.toDouble() / PINION_TEETH * (trainTurn - phi) else 0.0)).toFloat(), 0f)
             }
         }
         if (s.room == Room.STUDY && s.finished) parts["bigWatch"]?.let { w ->
@@ -982,6 +1046,14 @@ class RoomView(private val models: Map<String, Entity>, private val tex: Map<Str
         const val TRAY_Y = 0.86f
         const val TRAY_Z = -0.46f
         val GEAR_R = mapOf(Item.GEAR_L to 0.075f, Item.GEAR_M to 0.055f, Item.GEAR_S to 0.038f)
+        /** v0.7.0: the wheels of each seat and their pinion as cut (tools/build_gears.py): pitch radii and teeth. */
+        val GEAR_PITCH = mapOf(1 to 0.075f, 2 to 0.055f, 3 to 0.0375f)
+        val GEAR_TEETH = mapOf(1 to 30, 2 to 22, 3 to 15)
+        const val PINION_PITCH = 0.025f
+        const val PINION_TEETH = 10
+        const val PILLAR_X = 0.148f
+        /** The spindle's turn while the music box sings (degrees a second). */
+        const val TRAIN_DEG_S = 22.0
 
         /** Clocks hung on the walls for the look of the shop: front wall either side, and both side walls. */
         val DECOR_CLOCKS = listOf(
